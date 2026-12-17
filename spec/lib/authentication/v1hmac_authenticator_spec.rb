@@ -59,7 +59,7 @@ describe 'V1HmacAuthenticator' do
       %Q(x-gcs-servermetainfo:{"platformIdentifier":"Windows 7/6.1 Java/1.7 ) +
       %Q((Oracle Corporation; Java HotSpot(TM) 64-Bit Server VM; 1.7.0_45)",) +
       %Q("sdkIdentifier":"1.0"}\n) +
-      %Q(/v2/9991/services%20bla/convert/amount?aap=noot&mies=geen%20noot\n)
+      %Q(/v2/9991/services bla/convert/amount?aap=noot&mies=geen noot\n)
 
     data_to_sign = authenticator.send(:to_data_to_sign, 'POST',
                                       URI('http://localhost:8080/v2/9991/services%20bla/convert/amount?aap=noot&mies=geen%20noot'),
@@ -125,7 +125,7 @@ describe 'V1HmacAuthenticator' do
     expect(with_empty_values).to eq("POST\n\n\n/v2/1/tokens/2\n")
   end
 
-  it 'preserves escaped special characters in merchant paths' do
+  it 'decodes escaped special characters in merchant paths' do
     http_headers = [RequestHeader.new('X-GCS-ServerMetaInfo',
                                       '{"platformIdentifier":"Windows 7/6.1 Java/1.7 (Oracle Corporation; ' +
                                         'Java HotSpot(TM) 64-Bit Server VM; 1.7.0_45)","sdkIdentifier":"1.0"}'),
@@ -144,10 +144,66 @@ describe 'V1HmacAuthenticator' do
       %Q(x-gcs-servermetainfo:{"platformIdentifier":"Windows 7/6.1 Java/1.7 ) +
       %Q((Oracle Corporation; Java HotSpot(TM) 64-Bit Server VM; 1.7.0_45)",) +
       %Q("sdkIdentifier":"1.0"}\n) +
-      %Q(/v2/sp%C3%A9cificCharacterMerchant/testconnection?aap=noot&mies=geen%20noot\n)
+      %Q(/v2/spécificCharacterMerchant/testconnection?aap=noot&mies=geen noot\n)
 
     expect(data_to_sign[0...22]).to eq(expected_start)
     expect(data_to_sign[52..-1]).to eq(expected_end)
+  end
+
+  {
+    '/v2/m/products?locale=a_b' => '/v2/m/products?locale=a_b',
+    '/v2/m/products?locale=en%20GB' => '/v2/m/products?locale=en GB',
+    '/v2/m/products?locale=en+GB' => '/v2/m/products?locale=en+GB',
+    '/v2/m/products?locale=a%26b' => '/v2/m/products?locale=a&b',
+    '/v2/m/products?locale=a%3Db' => '/v2/m/products?locale=a=b',
+    '/v2/m/products?locale=a%23b' => '/v2/m/products?locale=a#b',
+    '/v2/m/products?locale=a%3Fb' => '/v2/m/products?locale=a?b',
+    '/v2/m/products?locale=a%2Bb' => '/v2/m/products?locale=a+b',
+    '/v2/m/products?locale=%C3%A9' => "/v2/m/products?locale=é",
+    '/v2/m/products?locale=%c3%a9' => "/v2/m/products?locale=é",
+    '/v2/m/products?locale=%C3%a9' => "/v2/m/products?locale=é",
+    '/v2/m/products?locale=%F0%9F%98%80' => "/v2/m/products?locale=\u{1F600}",
+    '/v2/m/products?locale=100%25' => '/v2/m/products?locale=100%',
+    '/v2/m/products?locale=%2541' => '/v2/m/products?locale=%41',
+    '/v2/m/products?locale=%7E' => '/v2/m/products?locale=~',
+    '/v2/m/products?locale=%41' => '/v2/m/products?locale=A',
+    '/v2/m/products?locale=a%2Fb' => '/v2/m/products?locale=a%2Fb',
+    '/v2/m/products?locale=a%2fb' => '/v2/m/products?locale=a%2fb',
+    '/v2/m/products?locale=a&x%20y=1' => '/v2/m/products?locale=a&x y=1',
+    '/v2/m/products?locale=x&countryCode=NL' => '/v2/m/products?locale=x&countryCode=NL',
+    '/v2/m/payments/a%20b' => '/v2/m/payments/a b',
+    '/v2/m/payments/%C3%A9' => "/v2/m/payments/é"
+  }.each do |wire, expected_resource|
+    it "signs #{wire} as #{expected_resource}" do
+      data_to_sign = authenticator.send(:to_data_to_sign, 'GET', URI("http://localhost:8080#{wire}"),
+                                        [RequestHeader.new('Date', 'Mon, 07 Jul 2014 12:12:40 GMT')])
+
+      expect(data_to_sign).to end_with("#{expected_resource}\n")
+    end
+  end
+
+  it 'leaves invalid percent sequences untouched' do
+    # Tested on the component itself, because Ruby's URI refuses to parse an invalid escape like %zz.
+    expect(authenticator.send(:canonicalize_component, 'locale=a%zzb')).to eq('locale=a%zzb')
+    expect(authenticator.send(:canonicalize_component, 'locale=100%')).to eq('locale=100%')
+  end
+
+  it 'signs what the platform expects for a request built by the communicator' do
+    # Goes through the real URI building of the communicator, so the wire form and the signing are tested together.
+    # The communicator sends a space as '+', which the platform treats as a literal '+' when it calculates the signature.
+    communicator = OnlinePayments::SDK::Communicator.new('http://localhost:8080', double('connection', close: nil),
+                                                         authenticator,
+                                                         OnlinePayments::SDK::Communication::MetadataProvider.new('OnlinePayments'),
+                                                         OnlinePayments::SDK::JSON::DefaultMarshaller.instance)
+    request_params = [OnlinePayments::SDK::Communication::RequestParam.new('locale', "en GB é & + / %"),
+                      OnlinePayments::SDK::Communication::RequestParam.new('x y', '1')]
+
+    uri = communicator.send(:to_absolute_uri, '/v2/m/products', request_params)
+    data_to_sign = authenticator.send(:to_data_to_sign, 'GET', uri,
+                                      [RequestHeader.new('Date', 'Mon, 07 Jul 2014 12:12:40 GMT')])
+
+    expect("#{uri.path}?#{uri.query}").to eq('/v2/m/products?locale=en+GB+%C3%A9+%26+%2B+%2F+%25&x+y=1')
+    expect(data_to_sign).to end_with("/v2/m/products?locale=en+GB+é+&+++%2F+%&x+y=1\n")
   end
 
   describe '#get_authorization' do

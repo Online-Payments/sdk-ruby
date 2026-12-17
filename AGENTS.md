@@ -7,9 +7,9 @@ for this SDK version first and use the code it shows. Do not write SDK calls fro
 
 - In this gem: `skills/online-payments/SKILL.md`
   (gem folder: `bundle info onlinepayments-sdk-ruby --path`)
-- Online: https://raw.githubusercontent.com/Online-Payments/sdk-ruby/12.0.0/skills/online-payments/SKILL.md
+- Online: https://raw.githubusercontent.com/Online-Payments/sdk-ruby/12.0.1/skills/online-payments/SKILL.md
 
-The skill matches SDK version 12.0.0. If your installed version is different, use the skill
+The skill matches SDK version 12.0.1. If your installed version is different, use the skill
 from your installed gem.
 
 ## Working on this SDK

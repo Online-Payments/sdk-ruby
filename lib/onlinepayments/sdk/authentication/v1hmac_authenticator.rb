@@ -18,6 +18,7 @@ module OnlinePayments
         DATE = 'Date'
         XGCS = 'X-GCS'
         XGCS_LOWER = XGCS.downcase.freeze
+        ENCODED_SLASH = /(%2[Ff])/
 
         # Constructs a new V1HmacAuthenticator instance using the provided CommunicatorConfiguration.
         #
@@ -91,11 +92,25 @@ module OnlinePayments
 
         private
 
-        # Returns the URI path without the HTTP method and including all query parameters, encoded as they are sent.
+        # Returns the URI path without the HTTP method and including all query parameters. Both are percent-decoded
+        # once, except for encoded forward slashes (%2F), which stay encoded. This matches how the platform calculates
+        # the signature.
         def to_canonical_resource(resource_uri)
-          return "#{resource_uri.path}?#{resource_uri.query}" if resource_uri.query
+          path = canonicalize_component(resource_uri.path)
+          return "#{path}?#{canonicalize_component(resource_uri.query)}" if resource_uri.query
 
-          resource_uri.path
+          path
+        end
+
+        # Percent-decodes (once) a raw path or query. An encoded forward slash (%2F or %2f) stays encoded and '+' is
+        # not treated as a space.
+        def canonicalize_component(raw)
+          raw.split(ENCODED_SLASH, -1).each_with_index.map { |part, index| index.odd? ? part : percent_decode(part) }.join
+        end
+
+        # Decodes every run of %XX sequences as UTF-8. Anything else, including invalid sequences, is left untouched.
+        def percent_decode(value)
+          value.gsub(/(?:%\h\h)+/) { |sequence| [sequence.delete('%')].pack('H*').force_encoding(Encoding::UTF_8) }
         end
 
         def to_canonical_header_name(original_name)
